@@ -44,6 +44,22 @@ function extractUserData(html) {
   return scope.userInfo;
 }
 
+// ---- Plan B: TikTok ya no muestra la región en el perfil, pero
+// sigue viajando escondida dentro de los datos de los videos (el
+// campo "region" del autor). La buscamos directo en el HTML crudo. ----
+function findHiddenRegion(html) {
+  const matches = html.match(/"region":"([A-Z]{2})"/g);
+  if (!matches || matches.length === 0) return null;
+
+  const counts = {};
+  for (const m of matches) {
+    const code = m.match(/"([A-Z]{2})"$/)[1];
+    counts[code] = (counts[code] || 0) + 1;
+  }
+  // el código que más se repite es el más confiable
+  return Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
+}
+
 app.get("/api/profile", async (req, res) => {
   const username = (req.query.username || "").trim().replace(/^@/, "");
 
@@ -72,6 +88,7 @@ app.get("/api/profile", async (req, res) => {
     }
 
     const { user, stats } = userInfo;
+    const region = user.region || findHiddenRegion(html);
 
     return res.json({
       username: user.uniqueId,
@@ -80,7 +97,8 @@ app.get("/api/profile", async (req, res) => {
       signature: user.signature || "",
       verified: !!user.verified,
       privateAccount: !!user.privateAccount,
-      region: user.region || "Desconocida",
+      region: region || "Desconocida",
+      regionSource: user.region ? "directa" : (region ? "inferida de sus videos" : null),
       language: user.language || "-",
       createTime: user.createTime || null,
       secUid: user.secUid || null,
