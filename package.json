@@ -1,0 +1,17 @@
+{
+  "name": "scopetik",
+  "version": "1.0.0",
+  "description": "ScopeTik - TikTok public profile lookup",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "express-rate-limit": "^7.4.0",
+    "node-fetch": "^2.7.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
