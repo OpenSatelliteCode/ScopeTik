@@ -222,7 +222,11 @@
         document.getElementById("hearts").textContent = fmt(data.stats.hearts);
         document.getElementById("videos").textContent = fmt(data.stats.videos);
 
-        document.getElementById("region").textContent = data.region || "Desconocida";
+        let regionText = data.region || "Desconocida";
+        if (data.regionSource === "inferida de sus videos") {
+          regionText += " (inferida)";
+        }
+        document.getElementById("region").textContent = regionText;
         document.getElementById("language").textContent = data.language || "-";
         document.getElementById("privateAcc").textContent = data.privateAccount ? "Sí" : "No";
         document.getElementById("created").textContent = fmtDate(data.createTime);
