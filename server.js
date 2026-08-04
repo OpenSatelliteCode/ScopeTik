@@ -23,11 +23,11 @@ app.use("/api/", limiter);
 function extractUserData(html) {
   const marker = '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">';
   const start = html.indexOf(marker);
-  if (start === -1) return null;
+  if (start === -1) return { userInfo: null, raw: null };
 
   const jsonStart = start + marker.length;
   const jsonEnd = html.indexOf("</script>", jsonStart);
-  if (jsonEnd === -1) return null;
+  if (jsonEnd === -1) return { userInfo: null, raw: null };
 
   const raw = html.slice(jsonStart, jsonEnd);
 
@@ -35,29 +35,54 @@ function extractUserData(html) {
   try {
     parsed = JSON.parse(raw);
   } catch (e) {
-    return null;
+    return { userInfo: null, raw: null };
   }
 
   const scope = parsed?.__DEFAULT_SCOPE__?.["webapp.user-detail"];
-  if (!scope || !scope.userInfo) return null;
+  if (!scope || !scope.userInfo) return { userInfo: null, raw };
 
-  return scope.userInfo;
+  return { userInfo: scope.userInfo, raw };
 }
 
-// ---- Plan B: TikTok ya no muestra la región en el perfil, pero
-// sigue viajando escondida dentro de los datos de los videos (el
-// campo "region" del autor). La buscamos directo en el HTML crudo. ----
-function findHiddenRegion(html) {
-  const matches = html.match(/"region":"([A-Z]{2})"/g);
-  if (!matches || matches.length === 0) return null;
+// ---- Plan B real: la región no viene en el perfil, pero SÍ viene en
+// los datos de cada video individual (el "author.region" del video).
+// Sacamos el ID de su video más reciente del propio HTML del perfil,
+// y le pegamos a esa página de video para sacar la región de ahí. ----
+function findFirstVideoId(html, username) {
+  const re = new RegExp(`/@${username}/video/(\\d+)`, "i");
+  const match = html.match(re);
+  return match ? match[1] : null;
+}
 
-  const counts = {};
-  for (const m of matches) {
-    const code = m.match(/"([A-Z]{2})"$/)[1];
-    counts[code] = (counts[code] || 0) + 1;
+async function fetchRegionFromVideo(username, videoId) {
+  const url = `https://www.tiktok.com/@${encodeURIComponent(username)}/video/${videoId}`;
+  const response = await fetch(url, {
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      "Accept-Language": "en-US,en;q=0.9",
+    },
+  });
+  if (!response.ok) return null;
+
+  const html = await response.text();
+  const marker = '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">';
+  const start = html.indexOf(marker);
+  if (start === -1) return null;
+
+  const jsonStart = start + marker.length;
+  const jsonEnd = html.indexOf("</script>", jsonStart);
+  if (jsonEnd === -1) return null;
+
+  let parsed;
+  try {
+    parsed = JSON.parse(html.slice(jsonStart, jsonEnd));
+  } catch (e) {
+    return null;
   }
-  // el código que más se repite es el más confiable
-  return Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
+
+  const itemStruct = parsed?.__DEFAULT_SCOPE__?.["webapp.video-detail"]?.itemInfo?.itemStruct;
+  return itemStruct?.author?.region || null;
 }
 
 app.get("/api/profile", async (req, res) => {
@@ -81,14 +106,24 @@ app.get("/api/profile", async (req, res) => {
     }
 
     const html = await response.text();
-    const userInfo = extractUserData(html);
+    const { userInfo, raw } = extractUserData(html);
 
     if (!userInfo || !userInfo.user) {
       return res.status(404).json({ error: "Usuario no encontrado o perfil privado/eliminado." });
     }
 
     const { user, stats } = userInfo;
-    const region = user.region || findHiddenRegion(html);
+
+    let region = user.region || null;
+    let regionSource = region ? "directa" : null;
+
+    if (!region) {
+      const videoId = findFirstVideoId(html, username);
+      if (videoId) {
+        region = await fetchRegionFromVideo(username, videoId);
+        if (region) regionSource = "inferida de sus videos";
+      }
+    }
 
     return res.json({
       username: user.uniqueId,
@@ -98,7 +133,7 @@ app.get("/api/profile", async (req, res) => {
       verified: !!user.verified,
       privateAccount: !!user.privateAccount,
       region: region || "Desconocida",
-      regionSource: user.region ? "directa" : (region ? "inferida de sus videos" : null),
+      regionSource: regionSource,
       language: user.language || "-",
       createTime: user.createTime || null,
       secUid: user.secUid || null,
